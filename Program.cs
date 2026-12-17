@@ -1,7 +1,6 @@
-﻿//fib bundle --output D:\folder\bundleFile.txt --language cs --note --sort alpha --remove-empty-lines --author "שם הכותב"
+﻿using System.CommandLine;
 
-using System.CommandLine;
-using System.CommandLine.Builder;// ==== 1. מילון השפות ====
+// ==== 1. מילון השפות ====
 Dictionary<string, string[]> LanguageExtensions = new(StringComparer.OrdinalIgnoreCase)
 {
     ["cs"] = new[] { ".cs" },
@@ -57,7 +56,7 @@ var authorOption = new Option<string>(
     new[] { "--author", "-a" },
     "Name of the author to write at the top of the bundle");
 
-// ==== 3. הגדרת הפקודה bundle ====
+// ==== 3. פקודת bundle ====
 var bundleCommand = new Command("bundle", "Bundle code files to a single file");
 bundleCommand.AddOption(outputOption);
 bundleCommand.AddOption(languageOption);
@@ -68,6 +67,14 @@ bundleCommand.AddOption(authorOption);
 
 bundleCommand.SetHandler((output, language, note, sort, removeEmptyLines, author) =>
 {
+    // ולידציה: פלט
+    if (output is null || string.IsNullOrWhiteSpace(output.Name))
+    {
+        Console.WriteLine("Error: --output is required (file name or full path).");
+        Environment.ExitCode = 1;
+        return;
+    }
+
     // ולידציה: שפה
     var extensions = ResolveExtensions(language, out var langError);
     if (extensions is null)
@@ -177,14 +184,23 @@ bundleCommand.SetHandler((output, language, note, sort, removeEmptyLines, author
     }
 }, outputOption, languageOption, noteOption, sortOption, removeEmptyLinesOption, authorOption);
 
+// ==== 4. פקודת create-rsp ====
 var createRspCommand = new Command("create-rsp", "Create a response file (.rsp) with a ready bundle command");
 createRspCommand.SetHandler(() =>
 {
-    Console.WriteLine("Enter output file path: ");
-    var output = Console.ReadLine() ?? "";
+    // ---- output ----
+    Console.WriteLine("Enter output file path (file name or full path):");
+    var output = Console.ReadLine()?.Trim() ?? "";
+    if (string.IsNullOrWhiteSpace(output))
+    {
+        Console.WriteLine("Error: output file path is required.");
+        Environment.ExitCode = 1;
+        return;
+    }
 
-    Console.WriteLine("Enter languages (e.g. cs,js or all): ");
-    var language = Console.ReadLine() ?? "";
+    // ---- language ----
+    Console.WriteLine("Enter languages (e.g. cs,js or all):");
+    var language = Console.ReadLine()?.Trim() ?? "";
     if (ResolveExtensions(language, out var err) is null)
     {
         Console.WriteLine("Error: " + err);
@@ -192,19 +208,43 @@ createRspCommand.SetHandler(() =>
         return;
     }
 
-    Console.WriteLine("Include source notes? (y/n): ");
+    // ---- note ----
+    Console.WriteLine("Include source notes? (y/n):");
     var note = Console.ReadLine()?.Trim().ToLowerInvariant() == "y";
 
-    Console.WriteLine("Sort by: alpha / type (default alpha): ");
+    // ---- sort ----
+    Console.WriteLine("Sort by: alpha / type (default alpha):");
     var sort = Console.ReadLine()?.Trim().ToLowerInvariant();
-    if (sort != "type") sort = "alpha";
+    if (string.IsNullOrWhiteSpace(sort))
+        sort = "alpha";
+    else if (sort != "alpha" && sort != "type")
+    {
+        Console.WriteLine("Error: sort must be either 'alpha' or 'type'.");
+        Environment.ExitCode = 1;
+        return;
+    }
 
-    Console.WriteLine("Remove empty lines? (y/n): ");
+    // ---- remove-empty-lines ----
+    Console.WriteLine("Remove empty lines? (y/n):");
     var removeEmpty = Console.ReadLine()?.Trim().ToLowerInvariant() == "y";
 
-    Console.WriteLine("Author name: ");
-    var author = Console.ReadLine() ?? "";
+    // ---- author ----
+    Console.WriteLine("Author name:");
+    var author = Console.ReadLine()?.Trim() ?? "";
 
+    // ---- שם קובץ ה-rsp ----
+    Console.WriteLine("Response file name (without .rsp, or full path):");
+    var rspName = Console.ReadLine()?.Trim() ?? "";
+    if (string.IsNullOrWhiteSpace(rspName))
+    {
+        Console.WriteLine("Error: response file name is required.");
+        Environment.ExitCode = 1;
+        return;
+    }
+    if (!rspName.EndsWith(".rsp", StringComparison.OrdinalIgnoreCase))
+        rspName += ".rsp";
+
+    // ---- בניית הפקודה ----
     var parts = new List<string> { "fib", "bundle" };
     parts.Add($"--output \"{output}\"");
     parts.Add($"--language \"{language}\"");
@@ -213,12 +253,32 @@ createRspCommand.SetHandler(() =>
     if (removeEmpty) parts.Add("--remove-empty-lines");
     if (!string.IsNullOrWhiteSpace(author)) parts.Add($"--author \"{author}\"");
     var commandText = string.Join(" ", parts);
-    var rspPath = Path.Combine(Directory.GetCurrentDirectory(), "bundle.rsp");
+
+    // ---- שמירת קובץ התגובה ----
+    string rspPath;
     try
     {
+        rspPath = Path.IsPathRooted(rspName)
+            ? rspName
+            : Path.Combine(Directory.GetCurrentDirectory(), rspName);
+        rspPath = Path.GetFullPath(rspPath);
+
+        var rspDir = Path.GetDirectoryName(rspPath);
+        if (string.IsNullOrWhiteSpace(rspDir) || !Directory.Exists(rspDir))
+        {
+            Console.WriteLine($"Error: the response file directory does not exist: {rspDir}");
+            Environment.ExitCode = 1;
+            return;
+        }
+
         File.WriteAllText(rspPath, commandText);
         Console.WriteLine($"Response file created: {rspPath}");
-        Console.WriteLine("Run it with: dotnet @bundle.rsp");
+        Console.WriteLine($"Run it with: dotnet @{Path.GetFileName(rspPath)}");
+    }
+    catch (UnauthorizedAccessException)
+    {
+        Console.WriteLine("Error: no permission to write to that location.");
+        Environment.ExitCode = 1;
     }
     catch (Exception ex)
     {
@@ -226,10 +286,15 @@ createRspCommand.SetHandler(() =>
         Environment.ExitCode = 1;
     }
 });
+
+// ==== 5. פקודת שורש ====
 var rootCommand = new RootCommand("Root command for File Bundler CLI");
 rootCommand.AddCommand(bundleCommand);
 rootCommand.AddCommand(createRspCommand);
+
 await rootCommand.InvokeAsync(args);
+
+// ==== פונקציות עזר ====
 HashSet<string>? ResolveExtensions(string language, out string? error)
 {
     error = null;
