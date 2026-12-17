@@ -25,7 +25,7 @@ Dictionary<string, string[]> LanguageExtensions = new(StringComparer.OrdinalIgno
 };
 
 // ==== 2. הגדרת האפשרויות ====
-var outputOption = new Option<FileInfo>(
+var outputOption = new Option<string>(
     new[] { "--output", "-o" },
     "File path and name (full path or just a file name)");
 
@@ -68,7 +68,7 @@ bundleCommand.AddOption(authorOption);
 bundleCommand.SetHandler((output, language, note, sort, removeEmptyLines, author) =>
 {
     // ולידציה: פלט
-    if (output is null || string.IsNullOrWhiteSpace(output.Name))
+    if (string.IsNullOrWhiteSpace(output))
     {
         Console.WriteLine("Error: --output is required (file name or full path).");
         Environment.ExitCode = 1;
@@ -97,7 +97,7 @@ bundleCommand.SetHandler((output, language, note, sort, removeEmptyLines, author
     string outputPath;
     try
     {
-        outputPath = Path.GetFullPath(output.FullName);
+        outputPath = Path.GetFullPath(output);
     }
     catch (Exception ex)
     {
@@ -243,6 +243,14 @@ createRspCommand.SetHandler(() =>
     }
     if (!rspName.EndsWith(".rsp", StringComparison.OrdinalIgnoreCase))
         rspName += ".rsp";
+
+    // ---- דחיית קלט שמכיל גרש (שובר את תחביר ה-rsp) ----
+    if (output.Contains('"') || language.Contains('"') || author.Contains('"') || rspName.Contains('"'))
+    {
+        Console.WriteLine("Error: values cannot contain the double-quote character.");
+        Environment.ExitCode = 1;
+        return;
+    }
 
     // ---- בניית הפקודה ----
     var parts = new List<string> { "fib", "bundle" };
